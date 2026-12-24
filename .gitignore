@@ -1,0 +1,33 @@
+# Build directories
+build/
+build-*/
+out/
+dist/
+cmake-build-*/
+
+# Compiled binaries and objects
+*.exe
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.dylib
+*.pdb
+*.ilk
+*.exp
+
+# Test & benchmark temporary outputs
+eh_unit_*
+tmp/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.log
+
+# IDE & OS artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

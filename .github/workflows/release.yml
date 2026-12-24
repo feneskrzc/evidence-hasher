@@ -1,0 +1,132 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows x64 Standalone
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-zlib
+      - name: Build static Windows x64 executable
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DEH_STATIC_LINK=ON
+          cmake --build build
+          strip build/evidence-hasher.exe
+          mkdir -p dist
+          cp build/evidence-hasher.exe dist/evidence-hasher-windows-x64.exe
+      - name: Verify standalone DLLs & tests
+        shell: msys2 {0}
+        run: |
+          DEPS=$(objdump -p dist/evidence-hasher-windows-x64.exe | grep "DLL Name:" || true)
+          echo "$DEPS"
+          if echo "$DEPS" | grep -iE "libcrypto|libssl|zlib|libgcc|libwinpthread|msys"; then
+            echo "ERROR: Found non-system DLL dependency!"
+            exit 1
+          fi
+          ctest --test-dir build --output-on-failure
+      - name: Run Windows integration tests
+        shell: pwsh
+        env:
+          EH_REQUIRE_SYMLINK_TEST: "1"
+        run: python tests/run_integration_tests.py dist/evidence-hasher-windows-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evidence-hasher-windows-x64
+          path: dist/evidence-hasher-windows-x64.exe
+
+  build-linux:
+    name: Build Linux x64 Standalone
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build libssl-dev zlib1g-dev openssl python3
+      - name: Build Linux x64 executable (static OpenSSL & zlib)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DEH_STATIC_LINK=ON
+          cmake --build build
+          strip build/evidence-hasher
+          mkdir -p dist
+          cp build/evidence-hasher dist/evidence-hasher-linux-x64
+      - name: Verify no external libcrypto/libz shared dependencies & run tests
+        env:
+          EH_REQUIRE_SYMLINK_TEST: "1"
+        run: |
+          ldd dist/evidence-hasher-linux-x64
+          if ldd dist/evidence-hasher-linux-x64 | grep -iE "libcrypto|libssl|libz"; then
+            echo "ERROR: Found dynamic OpenSSL/zlib dependency!"
+            exit 1
+          fi
+          ctest --test-dir build --output-on-failure
+          python3 tests/run_integration_tests.py dist/evidence-hasher-linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evidence-hasher-linux-x64
+          path: dist/evidence-hasher-linux-x64
+
+  publish:
+    name: Publish GitHub Release
+    needs: [ build-windows, build-linux ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Prepare checksums and notices
+        run: |
+          cp LICENSE THIRD_PARTY_NOTICES release-artifacts/
+          cd release-artifacts
+          chmod +x evidence-hasher-linux-x64
+          sha256sum evidence-hasher-windows-x64.exe evidence-hasher-linux-x64 LICENSE THIRD_PARTY_NOTICES > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              release-artifacts/evidence-hasher-windows-x64.exe \
+              release-artifacts/evidence-hasher-linux-x64 \
+              release-artifacts/SHA256SUMS.txt \
+              release-artifacts/LICENSE \
+              release-artifacts/THIRD_PARTY_NOTICES \
+              --clobber
+          else
+            gh release create "$TAG" \
+              release-artifacts/evidence-hasher-windows-x64.exe \
+              release-artifacts/evidence-hasher-linux-x64 \
+              release-artifacts/SHA256SUMS.txt \
+              release-artifacts/LICENSE \
+              release-artifacts/THIRD_PARTY_NOTICES \
+              --title "Evidence Hasher ${TAG}" \
+              --notes-file CHANGELOG.md
+          fi

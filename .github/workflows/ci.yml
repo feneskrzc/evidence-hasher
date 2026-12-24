@@ -1,0 +1,188 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-gcc:
+    name: Linux x64 (GCC)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build libssl-dev zlib1g-dev openssl python3
+      - name: Configure & Build (Release)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: Run C unit tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Run integration & cross-validation tests
+        env:
+          EH_REQUIRE_SYMLINK_TEST: "1"
+        run: python3 tests/run_integration_tests.py build/evidence-hasher
+
+  linux-clang:
+    name: Linux x64 (Clang)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build libssl-dev zlib1g-dev openssl python3
+      - name: Configure & Build (Release)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: Run C unit tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Run integration & cross-validation tests
+        env:
+          EH_REQUIRE_SYMLINK_TEST: "1"
+        run: python3 tests/run_integration_tests.py build/evidence-hasher
+
+  linux-sanitizers:
+    name: Linux x64 (Clang ASan + UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build libssl-dev zlib1g-dev openssl python3
+      - name: Configure & Build (ASan + UBSan)
+        run: |
+          cmake -S . -B build-asan -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DEH_ENABLE_SANITIZERS=ON
+          cmake --build build-asan
+      - name: Run C unit tests under ASan + UBSan
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1:abort_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: ctest --test-dir build-asan --output-on-failure
+      - name: Run integration tests under ASan + UBSan
+        env:
+          EH_REQUIRE_SYMLINK_TEST: "1"
+          ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: python3 tests/run_integration_tests.py build-asan/evidence-hasher
+
+  windows-msvc:
+    name: Windows x64 (MSVC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare OpenSSL and zlib via vcpkg / preinstalled
+        shell: pwsh
+        run: |
+          vcpkg install zlib:x64-windows
+          if (-not (Test-Path "C:/Program Files/OpenSSL/include/openssl/evp.h")) {
+            Write-Host "Preinstalled OpenSSL not found; installing via vcpkg..."
+            vcpkg install openssl:x64-windows
+          }
+      - name: Configure & Build (MSVC Release)
+        shell: pwsh
+        run: |
+          $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
+          $cmakeArgs = @(
+            "-S", ".", "-B", "build-msvc",
+            "-DCMAKE_TOOLCHAIN_FILE=$vcpkgRoot/scripts/buildsystems/vcpkg.cmake",
+            "-DVCPKG_TARGET_TRIPLET=x64-windows"
+          )
+          if (Test-Path "C:/Program Files/OpenSSL/include/openssl/evp.h") {
+            $cmakeArgs += "-DOPENSSL_ROOT_DIR=C:/Program Files/OpenSSL"
+          }
+          cmake @cmakeArgs
+          cmake --build build-msvc --config Release
+      - name: Run C unit tests
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Program Files\OpenSSL\bin;$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin;$env:PATH"
+          ctest --test-dir build-msvc -C Release --output-on-failure
+      - name: Run integration & cross-validation tests
+        shell: pwsh
+        env:
+          EH_REQUIRE_SYMLINK_TEST: "1"
+        run: |
+          $env:PATH = "C:\Program Files\OpenSSL\bin;$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin;$env:PATH"
+          python tests/run_integration_tests.py build-msvc/Release/evidence-hasher.exe
+
+  windows-clang:
+    name: Windows x64 (Clang)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: false
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-openssl
+            mingw-w64-clang-x86_64-zlib
+      - name: Configure & Build (Clang Release)
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build-clang -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-clang
+          cygpath -w /clang64/bin >> "$GITHUB_PATH"
+      - name: Run C unit tests
+        shell: msys2 {0}
+        run: ctest --test-dir build-clang --output-on-failure
+      - name: Run integration & cross-validation tests
+        shell: pwsh
+        env:
+          EH_REQUIRE_SYMLINK_TEST: "1"
+        run: python tests/run_integration_tests.py build-clang/evidence-hasher.exe
+
+  windows-gcc-static:
+    name: Windows x64 (GCC Static Standalone)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-zlib
+      - name: Configure & Build (Static Release)
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build-gcc-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DEH_STATIC_LINK=ON
+          cmake --build build-gcc-static
+      - name: Verify zero non-system DLL dependencies
+        shell: msys2 {0}
+        run: |
+          DEPS=$(objdump -p build-gcc-static/evidence-hasher.exe | grep "DLL Name:" || true)
+          echo "$DEPS"
+          if echo "$DEPS" | grep -iE "libcrypto|libssl|zlib|libgcc|libwinpthread|msys"; then
+            echo "ERROR: Found non-system DLL dependency!"
+            exit 1
+          fi
+      - name: Run C unit tests
+        shell: msys2 {0}
+        run: ctest --test-dir build-gcc-static --output-on-failure
+      - name: Run integration & cross-validation tests
+        shell: pwsh
+        env:
+          EH_REQUIRE_SYMLINK_TEST: "1"
+        run: python tests/run_integration_tests.py build-gcc-static/evidence-hasher.exe

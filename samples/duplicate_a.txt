@@ -1,0 +1,1 @@
+Synthetic duplicate forensic fixture payload - SHA-256 grouping test.
