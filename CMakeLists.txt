@@ -94,6 +94,9 @@ endif()
 
 if(EH_STATIC_LINK AND MINGW)
     target_link_options(evidence-hasher PRIVATE -static -static-libgcc)
+elseif(EH_STATIC_LINK AND UNIX AND NOT APPLE)
+    target_compile_options(eh_core PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(evidence-hasher PRIVATE -Wl,--gc-sections -Wl,--as-needed)
 endif()
 
 if(EH_BUILD_TESTS)

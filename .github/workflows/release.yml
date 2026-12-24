@@ -79,7 +79,7 @@ jobs:
           EH_REQUIRE_SYMLINK_TEST: "1"
         run: |
           ldd dist/evidence-hasher-linux-x64
-          if ldd dist/evidence-hasher-linux-x64 | grep -iE "libcrypto|libssl|libz"; then
+          if ldd dist/evidence-hasher-linux-x64 | grep -iE "libcrypto|libssl|libz\.so"; then
             echo "ERROR: Found dynamic OpenSSL/zlib dependency!"
             exit 1
           fi
