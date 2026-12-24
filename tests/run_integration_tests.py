@@ -61,11 +61,12 @@ def openssl_hash_file(path: Path) -> dict:
 
 def powershell_hash_file(path: Path) -> dict:
     out = {}
+    ps_exe = shutil.which("pwsh") or "powershell"
     ps_escaped = str(path).replace("'", "''")
     for alg, ps_alg in [("md5", "MD5"), ("sha1", "SHA1"), ("sha256", "SHA256"), ("sha512", "SHA512")]:
         cmd = f"(Get-FileHash -LiteralPath '{ps_escaped}' -Algorithm {ps_alg}).Hash.ToLower()"
         proc = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", cmd],
+            [ps_exe, "-NoProfile", "-Command", cmd],
             capture_output=True, text=True, encoding="utf-8", check=True,
         )
         out[alg] = proc.stdout.strip().lower()
